@@ -62,6 +62,8 @@ test('checks explicit scope, path boundaries and the live execution gate', async
   const outside = join(root, 'outside');
   symlinkSync(dirname(root), outside);
   await assert.rejects(team.run('dev', start('chat-a', outside), runtime), /allowed workspace/);
+  const missingOutside = join(dirname(root), 'outside-allowed-roots', 'missing');
+  await assert.rejects(team.run('dev', start('chat-a', missingOutside), runtime), /allowed workspace/);
   team.enabled = false;
   await assert.rejects(team.run('advisor', start('chat-a', first), runtime), /disabled/);
   assert.equal(runtime.calls.length, 0);
@@ -134,16 +136,28 @@ test('ambiguous submission reconciles by delivery, keeps the lock while live, an
   assert.equal(rejected, 1);
 });
 
-test('the original completion handle can settle a task after a status lookup failed', async t => {
+test('status timeouts release their waiters without adding SDK completion watchers', async t => {
   const { first, team, runtime } = fixture(t);
   let finish;
+  let watches = 0;
   const outcome = new Promise(resolve => { finish = resolve; });
-  runtime.send = async () => ({ id: 'observed', waitForCompletion: () => outcome });
+  const session = { id: 'observed', waitForCompletion: () => {
+    watches++;
+    return outcome;
+  } };
+  runtime.send = async () => session;
+  runtime.sessions.set(session.id, session);
   await team.run('dev', start('chat-a', first), runtime);
-  assert.equal((await team.run('dev', status('chat-a'), runtime)).status, 'unknown');
+  for (let i = 0; i < 4; i++) {
+    assert.equal((await team.run('dev', { ...status('chat-a'), wait: 0.001 }, runtime)).status, 'running');
+  }
+  assert.equal(watches, 1);
+  assert.equal(team.statusWaiters.size, 0);
+  const completed = team.run('dev', { ...status('chat-a'), wait: 2 }, runtime);
   finish({ status: 'finished', result: 'from original handle' });
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal((await team.run('dev', status('chat-a'), runtime)).result, 'from original handle');
+  assert.equal((await completed).result, 'from original handle');
+  assert.equal(watches, 1);
+  assert.equal(team.statusWaiters.size, 0);
 });
 
 test('a confirmed idle SDK session releases an unrecorded request, and an unavailable SDK does not', async t => {

@@ -21,7 +21,7 @@
    AGENT_SERVE_CONFIG_DIR="$PWD/.state/sdk-login" ./node_modules/.bin/agent-sdk login
    ```
 
-3. В `config.local.json` проверьте `roots`, то есть родительские каталоги рабочих репозиториев. По умолчанию это `~/projects` и worktree Codex. Выставьте `"enabled": true` и оставьте сервис запущенным.
+3. В `config.local.json` проверьте `roots`, то есть родительские каталоги рабочих папок. По умолчанию это `~/projects` и worktree Codex. Для чата без проекта передайте Grok рабочую папку задачи из этих каталогов. Выставьте `"enabled": true` и оставьте сервис запущенным.
 
    ```sh
    npm start

@@ -1,6 +1,6 @@
 {
   "name": "grok-team",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Grok development, independent review, and architecture advice in Codex.",
   "interface": { "displayName": "Grok Team" },
   "requires_local_executor": true,
