@@ -38,6 +38,10 @@ test('official MCP isolates checkouts and task mail, resumes sessions, and recov
     cost: async (role, sessionId) => ({ role, sessionId, source: 'unavailable' }),
   });
   const longResult = 'a'.repeat(5000) + 'end';
+  const findings = {
+    verdict: 'findings', summary: 'The limit is off by one.',
+    findings: [{ severity: 'medium', file: 'batch.txt', line: 1, title: 'Limit excluded', impact: 'Rejects the maximum.' }],
+  };
   let releaseDevelopers;
   const finishDevelopers = new Promise(resolve => { releaseDevelopers = resolve; });
   const mounts = await Promise.all(['dev', 'review', 'advisor'].map(async role => ({
@@ -51,6 +55,14 @@ test('official MCP isolates checkouts and task mail, resumes sessions, and recov
     runner: { async runTurn(request) {
       calls.push(request);
       assert.ok(request.fs);
+      if (request.prompt.includes('Fixture structured review')) {
+        const result = await request.customTools.tag_artifact.execute({ kind: 'review-findings', data: findings }, {});
+        assert.ok(!result.isError);
+        return { status: 'finished', result: 'One substantive finding.' };
+      }
+      if (request.prompt.includes('Fixture review without artifact')) {
+        return { status: 'finished', result: 'No artifact for this request.' };
+      }
       const peer = request.prompt.match(/Fixture Dev sends to (dev2|dev3|dev)/)?.[1];
       if (peer) {
         const sent = await request.customTools.team.execute({ action: 'message', to: peer, brief: 'ready' }, {});
@@ -192,4 +204,23 @@ test('official MCP isolates checkouts and task mail, resumes sessions, and recov
   assert.equal(follow.sessionId, turns[1].sessionId);
   const followResult = await call('dev', { action: 'status', scope: 'three-devs', request: 'check-mail', member: 'dev2', wait: 5 });
   assert.deepEqual(JSON.parse(followResult.result).messages.map(({ sender }) => sender), ['dev']);
+
+  const scope = 'structured-review';
+  const current = await call('review', {
+    action: 'submit', scope, request: 'with-findings', workspace: c, brief: 'Fixture structured review',
+  });
+  await call('review', { action: 'status', scope, request: 'with-findings', wait: 5 });
+  const plain = await call('review', { action: 'result', scope, request: 'with-findings' });
+  assert.equal(plain.result, 'One substantive finding.');
+  assert.equal(plain.review, undefined);
+  const structured = await call('review', { action: 'result', scope, request: 'with-findings', includeReview: true });
+  assert.deepEqual(structured.review, findings);
+  const next = await call('review', {
+    action: 'submit', scope, request: 'without-artifact', workspace: c, brief: 'Fixture review without artifact',
+  });
+  assert.equal(next.sessionId, current.sessionId);
+  await call('review', { action: 'status', scope, request: 'without-artifact', wait: 5 });
+  const nextResult = await call('review', { action: 'result', scope, request: 'without-artifact', includeReview: true });
+  assert.equal(nextResult.result, 'No artifact for this request.');
+  assert.equal(nextResult.review, undefined);
 });
