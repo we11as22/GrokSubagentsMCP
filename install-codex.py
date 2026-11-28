@@ -146,7 +146,7 @@ def update_config(path, token, port, enable):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group()
-    action.add_argument('--enable', action='store_true', help='Connect after the SDK route through Happ and local service were verified.')
+    action.add_argument('--enable', action='store_true', help='Enable the registrations after checking the local MCP service.')
     action.add_argument('--package', type=Path, metavar='DIRECTORY', help='Build an installable local Codex marketplace without changing Codex settings.')
     action.add_argument('--mcp-headers', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--codex-dir', type=Path, default=Path.home() / '.codex')
@@ -168,7 +168,6 @@ def main():
         raise ValueError('The SDK state directory must be private and local.')
     token_path = state / 'mcp-token'
     private_write(token_path, (secrets.token_hex(32) + '\n').encode())
-    token = mcp_token(token_path)
     sample = json.loads((ROOT / 'config.example.json').read_text())
     sample.update(
         roots=[str(Path.home() / 'projects'), str(codex / 'worktrees')],
@@ -176,7 +175,8 @@ def main():
         cursorCredentialsFile=str(state / 'sdk-login/credentials.json'),
     )
     private_write(config_path, (json.dumps(sample, indent=2) + '\n').encode())
-    config = json.loads(config_path.read_text())
+    config = json.loads(private_text(config_path))
+    token = mcp_token(Path(config['mcpTokenFile']))
     if args.enable and config.get('enabled') is not True:
         raise ValueError('SDK configuration has live execution disabled.')
     port = mcp_port(config)

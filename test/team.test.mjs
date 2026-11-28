@@ -4,7 +4,8 @@ import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 import { Agent, JsonlLocalAgentStore, createFileSystemTools, tempFs } from '@cursor/sdk';
-import { Team, findOutcome, roleConfig } from '../lib/team.mjs';
+import { Team, findOutcome } from '../lib/team.mjs';
+import { roleConfig } from '../lib/roles.mjs';
 
 function fixture(t, {hold = false, ...options} = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'grok-team-test-')));
@@ -61,7 +62,7 @@ test('checks explicit scope, path boundaries and the live execution gate', async
   symlinkSync(dirname(root), outside);
   await assert.rejects(team.run('dev', start('chat-a', outside), runtime), /allowed workspace/);
   team.enabled = false;
-  await assert.rejects(team.run('advisor', start('chat-a', first), runtime), /Happ/);
+  await assert.rejects(team.run('advisor', start('chat-a', first), runtime), /disabled/);
   assert.equal(runtime.calls.length, 0);
 });
 
@@ -76,7 +77,7 @@ test('messages are scoped and do not start a turn; nested agents cannot submit',
   assert.equal(runtime.calls.length, 1);
 });
 
-test('roles are sandboxed with explicit tool lists, high effort and standard speed', () => {
+test('roles retain their explicit sandbox and tool permissions', () => {
   for (const role of ['dev', 'review', 'advisor']) {
     const config = roleConfig(role);
     assert.equal(config.local.sandbox, true);
@@ -85,9 +86,6 @@ test('roles are sandboxed with explicit tool lists, high effort and standard spe
     assert.equal(config.tools.includes('task'), false);
     assert.equal(config.tools.includes('delete'), false);
     assert.equal(config.tools.includes('edit'), role === 'dev');
-    assert.equal(config.model.id, 'grok-4.7');
-    assert.equal(config.model.params.find(p => p.id === 'reasoning_effort').value, 'high');
-    assert.equal(config.model.params.find(p => p.id === 'fast').value, 'false');
   }
 });
 

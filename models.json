@@ -1,0 +1,7 @@
+{
+  "default": {
+    "id": "grok-4.7",
+    "reasoningEffort": "high",
+    "fast": false
+  }
+}

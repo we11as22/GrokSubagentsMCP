@@ -14,7 +14,7 @@ import { configureTools } from '../lib/tool.mjs';
 const { startServer } = await import(new URL('../node_modules/@grok/agent-sdk/dist/internal/server.js', import.meta.url));
 const projectRoot = fileURLToPath(new URL('../agents', import.meta.url));
 
-test('official MCP passes the two checkout bindings and resumes the same conversation', async t => {
+test('official MCP isolates checkouts and task mail, resumes sessions, and recovers results', async t => {
   const temp = realpathSync(mkdtempSync(join(tmpdir(), 'grok-mcp-test-')));
   const a = join(temp, 'checkout-a');
   const b = join(temp, 'checkout-b');
@@ -43,6 +43,23 @@ test('official MCP passes the two checkout bindings and resumes the same convers
     runner: { async runTurn(request) {
       calls.push(request);
       assert.ok(request.fs);
+      const send = request.prompt.match(/Fixture send (left|right)/)?.[1];
+      if (send) {
+        const tool = request.customTools.team;
+        assert.ok(tool);
+        const crossScope = await tool.execute({
+          action: 'message', scope: 'other-thread', to: 'advisor', brief: 'wrong scope',
+        }, {});
+        assert.equal(crossScope.isError, true);
+        const delivered = await tool.execute({ action: 'message', to: 'advisor', brief: `from ${send}` }, {});
+        assert.deepEqual(delivered, { status: 'stored' });
+        return { status: 'finished', result: 'Message stored' };
+      }
+      if (request.prompt.includes('Fixture read mail')) {
+        const mail = await request.customTools.team.execute({ action: 'inbox' }, {});
+        assert.ok(Array.isArray(mail.messages), mail.content?.[0]?.text);
+        return { status: 'finished', result: JSON.stringify(mail) };
+      }
       await assert.rejects(request.fs.read('/workspace/escape.txt'));
       await assert.rejects(request.fs.write('/workspace/escape.txt', 'changed'));
       if (request.tools.includes('edit')) await request.fs.write('/workspace/result.txt', 'fixture edit');
@@ -101,4 +118,27 @@ test('official MCP passes the two checkout bindings and resumes the same convers
   assert.ok(calls.every(request => request.fs && !request.tools.includes('shell') && !request.tools.includes('task') && Object.keys(request.customTools).some(name => name.includes('team'))));
   assert.equal(readFileSync(outside, 'utf8'), 'outside fixture');
   for (const dir of [a, b]) assert.equal(readFileSync(join(dir, 'result.txt'), 'utf8'), 'fixture edit');
+
+  const scopes = ['shared-left', 'shared-right'];
+  const publish = (role, scope, brief) => call(role, { action: 'submit', scope, request: 'same-id', workspace: a, brief });
+  const get = (role, scope) => call(role, { action: 'status', scope, request: 'same-id', wait: 5 });
+  const reviewers = await Promise.all(scopes.map((scope, index) => publish('review', scope, `Fixture send ${['left', 'right'][index]}`)));
+  assert.notEqual(reviewers[0].sessionId, reviewers[1].sessionId);
+  for (const scope of scopes) {
+    const result = await get('review', scope);
+    assert.equal(result.result, 'Message stored', result.error);
+  }
+  assert.equal(calls.length, 5, 'sending team mail did not start a model turn');
+  assert.deepEqual((await call('advisor', { action: 'inbox', scope: 'other-thread' })).messages, []);
+  const advisors = await Promise.all(scopes.map(scope => publish('advisor', scope, 'Fixture read mail')));
+  assert.notEqual(advisors[0].sessionId, advisors[1].sessionId);
+  for (const [index, scope] of scopes.entries()) {
+    const result = await get('advisor', scope);
+    assert.equal(result.status, 'reported');
+    const messages = JSON.parse(result.result).messages;
+    assert.deepEqual(messages.map(({ sender, text }) => ({ sender, text })), [
+      { sender: 'review', text: `from ${['left', 'right'][index]}` },
+    ]);
+  }
+  assert.equal(calls.length, 7);
 });

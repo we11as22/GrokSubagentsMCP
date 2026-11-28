@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('../install-codex.py', import.meta.url));
 
-test('a fresh install builds workspace and credential paths for the current machine', t => {
+test('a fresh install builds local paths and registrations use the configured MCP token', t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'grok-install-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const localScript = join(root, 'install-codex.py');
@@ -24,6 +24,13 @@ test('a fresh install builds workspace and credential paths for the current mach
   assert.deepEqual(config.roots, [join(homedir(), 'projects'), join(codexDir, 'worktrees')]);
   assert.equal(config.cursorCredentialsFile, join(root, '.state', 'sdk-login', 'credentials.json'));
   assert.equal(config.mcpTokenFile, join(root, '.state', 'mcp-token'));
+
+  const customToken = 'b'.repeat(64);
+  const customPath = join(root, 'custom-mcp-token');
+  writeFileSync(customPath, customToken, { mode: 0o600 });
+  writeFileSync(join(root, 'config.local.json'), JSON.stringify({ ...config, mcpTokenFile: customPath }));
+  execFileSync('python3', [localScript, '--codex-dir', codexDir]);
+  assert.ok(readFileSync(join(codexDir, 'config.toml'), 'utf8').includes(`Bearer ${customToken}`));
 });
 
 test('the local Codex marketplace bundles the current skill and MCP profiles without the token', t => {

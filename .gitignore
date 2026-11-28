@@ -1,6 +1,7 @@
 node_modules/
 .state/
 config.local.json
+models.local.json
 .env
 .env.*
 __pycache__/

@@ -2,7 +2,8 @@ import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from '@grok/agent-sdk';
-import { Team, roles } from './lib/team.mjs';
+import { Team } from './lib/team.mjs';
+import { roles } from './lib/roles.mjs';
 import { inspectSdkSession } from './lib/sdk-state.mjs';
 import { configureTools } from './lib/tool.mjs';
 
@@ -17,7 +18,7 @@ function privateText(path) {
 
 async function main() {
   const config = JSON.parse(privateText(configPath));
-  if (config.enabled !== true) throw new Error('Grok is disabled. First qualify Happ routing for this exact SDK process.');
+  if (config.enabled !== true) throw new Error('Grok is disabled in config.local.json.');
   if (!Array.isArray(config.roots) || !config.roots.length || config.roots.some(path => typeof path !== 'string' || !isAbsolute(path))) {
     throw new Error('Configure absolute workspace roots.');
   }

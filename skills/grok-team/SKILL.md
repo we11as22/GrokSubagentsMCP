@@ -3,7 +3,7 @@ name: grok-team
 description: Delegate a bounded development slice to Grok and get a different model's code review, research critique, or architecture opinion in Codex App. Use when requested or when independent work can change the outcome.
 ---
 
-Use the connected `grok_dev`, `grok_review`, or `grok_advisor` MCP server. Call its `call_tool` with `toolName: "team"` and one `input` action. If the server is unavailable, explain that once. The configured SDK route through Happ is required before any Cursor model call.
+Use the connected `grok_dev`, `grok_review`, or `grok_advisor` MCP server. Call its `call_tool` with `toolName: "team"` and one `input` action. If the server is unavailable, explain that once. Use the local service with its configured network route to Cursor.
 
 - Use one role per assignment. Delegate development for concrete slices with acceptance criteria. Use a different model family for independent critique. When Codex authors the work, use Grok Review for a concrete diff and Grok Advisor for a research or architecture decision. When Grok Dev authors the work, Codex reviews it and runs the checks. For research, provide the claims and primary sources that can be read in the workspace. Give the advisor facts and the decision before revealing your preferred answer.
 - Pick a fresh stable random `scope` per Codex task and persist it in the chat. Reuse it for follow-ups and for any other role you involve in that task. Use a different scope in every unrelated task, even in the same checkout. Use a stable unique `request` per intended submission. Retry an uncertain tool response with the exact same scope and request.
