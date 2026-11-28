@@ -1,0 +1,10 @@
+{
+  "enabled": false,
+  "port": 18747,
+  "roots": [
+    "/absolute/path/to/projects",
+    "/absolute/path/to/codex/worktrees"
+  ],
+  "mcpTokenFile": "/absolute/path/to/private-local-mcp-token",
+  "cursorCredentialsFile": "/absolute/path/to/sdk-login/credentials.json"
+}

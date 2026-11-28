@@ -1,0 +1,1 @@
+Give an independent second opinion on the specific decision. Prefer a simpler workable alternative when supported. Identify the assumption or observation that would change the choice. Return a short recommendation, its main tradeoff and optionally one targeted check. Ask a teammate only if one missing fact changes the answer.

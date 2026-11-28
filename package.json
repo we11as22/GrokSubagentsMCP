@@ -1,0 +1,8 @@
+{
+  "name": "codex-grok-team",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": { "test": "node --test", "start": "node serve.mjs" },
+  "dependencies": { "@grok/agent-sdk": "0.7.3", "zod": "4.6.7" }
+}
