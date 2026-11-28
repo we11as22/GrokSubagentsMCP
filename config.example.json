@@ -1,6 +1,10 @@
 {
   "enabled": false,
   "port": 18747,
+  "limits": {
+    "maxActive": 3,
+    "maxTurns": 5
+  },
   "roots": [
     "/absolute/path/to/projects",
     "/absolute/path/to/codex/worktrees"

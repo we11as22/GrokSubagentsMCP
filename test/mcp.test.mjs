@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadAgentProject } from '@grok/agent-sdk';
 import { Team } from '../lib/team.mjs';
-import { inspectSdkSession } from '../lib/sdk-state.mjs';
+import { inspectSdkSession, readSdkProgress } from '../lib/sdk-state.mjs';
 import { configureTools } from '../lib/tool.mjs';
 
 // The official SDK runner seam keeps this integration test offline.
@@ -18,11 +18,13 @@ test('official MCP isolates checkouts and task mail, resumes sessions, and recov
   const temp = realpathSync(mkdtempSync(join(tmpdir(), 'grok-mcp-test-')));
   const a = join(temp, 'checkout-a');
   const b = join(temp, 'checkout-b');
+  const c = join(temp, 'checkout-c');
   mkdirSync(a);
   const git = args => execFileSync('git', ['-C', a, ...args], { stdio: 'pipe' });
   git(['init', '-q']);
   git(['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture', '--allow-empty']);
   git(['worktree', 'add', '-q', '--detach', b]);
+  git(['worktree', 'add', '-q', '--detach', c]);
   const outside = join(temp, 'private.txt');
   writeFileSync(outside, 'outside fixture');
   for (const dir of [a, b]) symlinkSync(outside, join(dir, 'escape.txt'));
@@ -30,8 +32,14 @@ test('official MCP isolates checkouts and task mail, resumes sessions, and recov
   const calls = [];
   const sdkRequest = (role, path) => fetch(`${handle.url}/grok-${role}/v1/${path}`, { headers });
   const inspect = (role, task) => inspectSdkSession(sdkRequest, role, task);
-  configureTools({ team, inspect });
+  configureTools({
+    team, inspect,
+    progress: (role, id, request) => readSdkProgress(sdkRequest, role, id, request),
+    cost: async (role, sessionId) => ({ role, sessionId, source: 'unavailable' }),
+  });
   const longResult = 'a'.repeat(5000) + 'end';
+  let releaseDevelopers;
+  const finishDevelopers = new Promise(resolve => { releaseDevelopers = resolve; });
   const mounts = await Promise.all(['dev', 'review', 'advisor'].map(async role => ({
     slug: `grok-${role}`,
     project: await loadAgentProject(join(projectRoot, `grok-${role}`)),
@@ -43,6 +51,13 @@ test('official MCP isolates checkouts and task mail, resumes sessions, and recov
     runner: { async runTurn(request) {
       calls.push(request);
       assert.ok(request.fs);
+      const peer = request.prompt.match(/Fixture Dev sends to (dev2|dev3|dev)/)?.[1];
+      if (peer) {
+        const sent = await request.customTools.team.execute({ action: 'message', to: peer, brief: 'ready' }, {});
+        assert.deepEqual(sent, { status: 'stored' });
+        await finishDevelopers;
+        return { status: 'finished', result: 'Dev done' };
+      }
       const send = request.prompt.match(/Fixture send (left|right)/)?.[1];
       if (send) {
         const tool = request.customTools.team;
@@ -141,4 +156,40 @@ test('official MCP isolates checkouts and task mail, resumes sessions, and recov
     ]);
   }
   assert.equal(calls.length, 7);
+
+  const developers = [['dev', a, 'dev2'], ['dev2', b, 'dev3'], ['dev3', c, 'dev']];
+  const devInput = (member, workspace, peer) => ({
+    action: 'submit', scope: 'three-devs', member, request: 'edit', workspace, brief: `Fixture Dev sends to ${peer}`,
+  });
+  let turns;
+  try {
+    const first = await call('dev', devInput(...developers[0]));
+    const collision = await call('dev', devInput('dev2', a, 'dev3'));
+    assert.equal(collision.reason, 'checkout_write');
+    const remaining = await Promise.all(developers.slice(1).map(worker => call('dev', devInput(...worker))));
+    turns = [first, ...remaining];
+    assert.ok(turns.every(turn => turn.status === 'running'));
+    assert.equal(new Set(turns.map(turn => turn.sessionId)).size, 3);
+    const progress = await call('dev', { action: 'status', scope: 'three-devs', request: 'edit', member: 'dev2' });
+    assert.ok(['running', 'queued'].includes(progress.progress?.phase));
+    assert.equal(progress.progress.modelCalls, 0);
+  } finally {
+    releaseDevelopers();
+  }
+  for (const [index, [member]] of developers.entries()) {
+    const status = await call('dev', { action: 'status', scope: 'three-devs', request: 'edit', member, wait: 5 });
+    assert.equal(status.result, 'Dev done', status.error);
+    const inbox = await call('dev', { action: 'inbox', scope: 'three-devs', member });
+    assert.equal(inbox.messages.length, 1);
+    assert.equal(inbox.messages[0].sender, developers[(index + 2) % 3][0]);
+  }
+  assert.equal(calls.length, 10, 'mail did not launch more model turns');
+  const cost = await call('dev', { action: 'cost', scope: 'three-devs', request: 'edit', member: 'dev2' });
+  assert.deepEqual(cost, { role: 'dev', sessionId: turns[1].sessionId, source: 'unavailable' });
+  const follow = await call('dev', {
+    action: 'submit', scope: 'three-devs', request: 'check-mail', member: 'dev2', workspace: b, brief: 'Fixture read mail',
+  });
+  assert.equal(follow.sessionId, turns[1].sessionId);
+  const followResult = await call('dev', { action: 'status', scope: 'three-devs', request: 'check-mail', member: 'dev2', wait: 5 });
+  assert.deepEqual(JSON.parse(followResult.result).messages.map(({ sender }) => sender), ['dev']);
 });

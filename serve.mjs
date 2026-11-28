@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { serve } from '@grok/agent-sdk';
 import { Team } from './lib/team.mjs';
 import { roles } from './lib/roles.mjs';
-import { inspectSdkSession } from './lib/sdk-state.mjs';
+import { inspectSdkSession, readSdkCost, readSdkProgress } from './lib/sdk-state.mjs';
 import { configureTools } from './lib/tool.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -14,6 +14,16 @@ function privateText(path) {
   if (typeof path !== 'string' || !isAbsolute(path)) throw new Error('A private absolute file path is required.');
   if ((statSync(path).mode & 0o077) !== 0) throw new Error('Set mode 0600 on the local configuration and key files.');
   return readFileSync(path, 'utf8').trim();
+}
+
+function teamLimits(limits = {}) {
+  if (limits === null || typeof limits !== 'object' || Array.isArray(limits)) throw new Error('Configure limits as an object.');
+  for (const [key, value] of Object.entries(limits)) {
+    if (!['maxActive', 'maxTurns', 'timeoutSeconds'].includes(key) || !Number.isSafeInteger(value) || value <= 0) {
+      throw new Error(`Invalid team limit: ${key}.`);
+    }
+  }
+  return limits;
 }
 
 async function main() {
@@ -31,7 +41,7 @@ async function main() {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid local port.');
   const state = resolve(root, '.state');
   mkdirSync(state, { mode: 0o700, recursive: true });
-  const team = new Team({ state, roots: config.roots, blockedRoots: [root], enabled: true });
+  const team = new Team({ state, roots: config.roots, blockedRoots: [root], enabled: true, ...teamLimits(config.limits) });
   async function sdkRequest(role, path, method = 'GET') {
     if (!roles.includes(role)) throw new Error('Invalid role.');
     const url = `http://127.0.0.1:${port}/grok-${role}/v1/${path}`;
@@ -46,6 +56,12 @@ async function main() {
     return response;
   }
   const inspect = (role, task) => inspectSdkSession(sdkRequest, role, task);
+  const progress = (role, id, request) => readSdkProgress(sdkRequest, role, id, request);
+  const cost = (role, id) => readSdkCost(sdkRequest, role, id);
+  async function stop(role, id) {
+    const response = await sdkRequest(role, `session/${encodeURIComponent(id)}/stop`, 'POST');
+    if (!response.ok) throw new Error(`SDK stop returned HTTP ${response.status}.`);
+  }
   const handle = await serve(resolve(root, 'agents'), {
     host: '127.0.0.1', port, stateRoot: resolve(state, 'sdk'), apiKey, authToken,
     schedules: false, reminders: false, playground: false, docs: false,
@@ -58,13 +74,7 @@ async function main() {
     team.close();
     throw error;
   }
-  configureTools({
-    team, inspect,
-    async stop(role, id) {
-      const response = await sdkRequest(role, `session/${encodeURIComponent(id)}/stop`, 'POST');
-      if (!response.ok) throw new Error(`SDK stop returned HTTP ${response.status}.`);
-    },
-  });
+  configureTools({ team, inspect, progress, cost, stop });
   let reconciling = false;
   const recoveryTimer = setInterval(async () => {
     if (reconciling) return;
@@ -78,9 +88,15 @@ async function main() {
     }
   }, 15_000);
   recoveryTimer.unref();
+  const expire = { inspect, stop: (id, role) => stop(role, id) };
+  const deadlineTimer = setInterval(() => {
+    void team.expireDue(expire).catch(() => { console.error('Unable to check Grok task deadlines.'); });
+  }, 1000);
+  deadlineTimer.unref();
   console.log(`Grok Agent SDK ready on ${handle.url}.`);
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, async () => {
     clearInterval(recoveryTimer);
+    clearInterval(deadlineTimer);
     await handle.close();
     team.close();
   });

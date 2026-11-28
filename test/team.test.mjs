@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 import { Agent, JsonlLocalAgentStore, createFileSystemTools, tempFs } from '@cursor/sdk';
-import { Team, findOutcome } from '../lib/team.mjs';
+import { Team, findOutcome, findProgress } from '../lib/team.mjs';
 import { roleConfig } from '../lib/roles.mjs';
 
 function fixture(t, {hold = false, ...options} = {}) {
@@ -252,11 +253,72 @@ test('recovery accepts delivery nudge events and ignores malformed terminal reco
   assert.equal(findOutcome([events[0], { ...events[2], data: {} }], 'task-1').result, '');
 });
 
+test('progress reports only matching model calls and does not double count reasoning', () => {
+  const events = [
+    { type: 'message.received', turnId: 'turn-1', data: { deliveryIds: ['wanted'] } },
+    { type: 'turn.started', turnId: 'turn-1', at: '2026-11-28T00:00:00Z', data: {} },
+    { type: 'model_call.completed', turnId: 'turn-1', data: { modelCallId: 'm1', usage: { outputTokens: 2, reasoningTokens: 1 } } },
+    { type: 'model_call.completed', turnId: 'turn-1', data: { modelCallId: 'm2', usage: { outputTokens: 4, reasoningTokens: 2 } } },
+    { type: 'model_call.completed', turnId: 'turn-2', data: { modelCallId: 'm3', usage: { outputTokens: 99 } } },
+  ];
+  const progress = findProgress(events, 'wanted', Date.parse('2026-11-28T00:00:10Z'));
+  assert.equal(progress.modelCalls, 2);
+  assert.equal(progress.elapsedSeconds, 10);
+  assert.equal(progress.usage.outputTokens, 6);
+  assert.equal(progress.usage.reasoningTokens, 3);
+  assert.equal(findProgress(events, 'missing'), undefined);
+});
+
+test('overdue turns cancel once without starting a replacement', async t => {
+  const { first, team, runtime } = fixture(t, { hold: true });
+  const running = await team.run('dev', { ...start('chat-a', first), timeoutSeconds: 3 }, runtime);
+  let stops = 0;
+  const lifecycle = {
+    stop: async (id, profile) => { assert.equal(id, running.sessionId); assert.equal(profile, 'dev'); stops++; },
+    inspect: async () => ({ sessionId: running.sessionId, running: false, outcome: { status: 'cancelled' } }),
+  };
+  assert.equal(await team.expireDue(lifecycle, Date.now()), 0);
+  assert.equal(await team.expireDue(lifecycle, Date.now() + 4000), 1);
+  assert.equal(await team.expireDue(lifecycle, Date.now() + 4000), 0);
+  assert.equal(stops, 1);
+  assert.equal(runtime.calls.length, 1);
+  assert.equal((await team.run('dev', status('chat-a'), runtime)).status, 'cancelled');
+});
+
+test('Git process variables cannot bind unrelated repositories to one team', async t => {
+  const { first, second, team, runtime } = fixture(t, { hold: true });
+  for (const workspace of [first, second]) execFileSync('git', ['-C', workspace, 'init', '-q']);
+  const prior = process.env.GIT_DIR;
+  t.after(() => {
+    if (prior === undefined) delete process.env.GIT_DIR;
+    else process.env.GIT_DIR = prior;
+  });
+  process.env.GIT_DIR = join(first, '.git');
+  await team.run('dev', start('scope-a', first), runtime);
+  await assert.rejects(team.run('dev', { ...start('scope-a', second), member: 'dev2' }, runtime), /another repository/);
+});
+
+test('a turn completed while reading progress still reports its terminal result', async t => {
+  const { first, team, runtime } = fixture(t);
+  let finish;
+  const outcome = new Promise(resolve => { finish = resolve; });
+  const session = { id: 'progress-session', waitForCompletion: () => outcome };
+  runtime.sessions.set(session.id, session);
+  runtime.send = async () => session;
+  runtime.progress = async () => {
+    finish({ status: 'finished', result: 'done while reading progress' });
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  await team.run('dev', start('scope-a', first), runtime);
+  assert.equal((await team.run('dev', status('scope-a'), runtime)).result, 'done while reading progress');
+});
+
 test('subdirectories in a single checkout share a write lock', async t => {
   const { first, team, runtime } = fixture(t);
   const a = join(first, 'a');
   const b = join(first, 'b');
-  for (const dir of [a, b, join(first, '.git')]) mkdirSync(dir);
+  for (const dir of [a, b]) mkdirSync(dir);
+  execFileSync('git', ['-C', first, 'init', '-q']);
   runtime.send = async () => ({ id: 'active', waitForCompletion: () => new Promise(() => {}) });
   await team.run('dev', start('chat-a', a), runtime);
   const second = await team.run('dev', start('chat-b', b), runtime);
