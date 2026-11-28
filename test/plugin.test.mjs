@@ -8,6 +8,49 @@ import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('../install-codex.py', import.meta.url));
 
+test('the Git marketplace reaches a separately configured local MCP without bundling credentials', t => {
+  const checkout = realpathSync(mkdtempSync(join(tmpdir(), 'grok backend ')));
+  t.after(() => rmSync(checkout, { recursive: true, force: true }));
+  const localScript = join(checkout, 'install-codex.py');
+  const codexDir = join(checkout, '.codex');
+  const env = { ...process.env, HOME: checkout };
+  copyFileSync(script, localScript);
+  copyFileSync(new URL('../config.example.json', import.meta.url), join(checkout, 'config.example.json'));
+
+  execFileSync('python3', [localScript, '--marketplace'], { env });
+
+  const config = JSON.parse(readFileSync(join(checkout, 'config.local.json'), 'utf8'));
+  assert.equal(config.port, 18747);
+  assert.deepEqual(readdirSync(codexDir), ['grok-team']);
+  const token = readFileSync(config.mcpTokenFile, 'utf8').trim();
+  const catalog = JSON.parse(readFileSync(new URL('../.agents/plugins/marketplace.json', import.meta.url), 'utf8'));
+  assert.equal(catalog.name, 'grok-subagents');
+  const plugin = fileURLToPath(new URL(`../${catalog.plugins[0].source.path}/`, import.meta.url));
+  const manifest = JSON.parse(readFileSync(join(plugin, '.codex-plugin/plugin.json'), 'utf8'));
+  assert.equal(manifest.name, 'grok-team');
+  assert.equal(manifest.requires_local_executor, true);
+  assert.match(readFileSync(join(plugin, manifest.skills, 'grok-team/SKILL.md'), 'utf8'), /name: grok-team/);
+  assert.deepEqual(readdirSync(plugin).sort(), ['.codex-plugin', '.mcp.json', 'skills']);
+  const mcp = readFileSync(join(plugin, manifest.mcpServers), 'utf8');
+  assert.ok(!mcp.includes(token));
+  const { mcpServers } = JSON.parse(mcp);
+  assert.deepEqual(Object.keys(mcpServers), ['grok_dev', 'grok_review', 'grok_advisor']);
+  for (const role of ['dev', 'review', 'advisor']) {
+    const server = mcpServers[`grok_${role}`];
+    assert.equal(server.url, `http://127.0.0.1:18747/grok-${role}/v1/mcp`);
+    assert.deepEqual(server.enabled_tools, ['call_tool']);
+    assert.deepEqual(JSON.parse(execSync(server.http_headers_helper, { encoding: 'utf8', env })), {
+      Authorization: `Bearer ${token}`,
+    });
+  }
+
+  writeFileSync(join(checkout, 'config.local.json'), JSON.stringify({ ...config, port: 18748 }));
+  assert.throws(() => execFileSync('python3', [localScript, '--marketplace'], {
+    stdio: 'pipe',
+    env,
+  }), /18747/);
+});
+
 test('a fresh install builds local paths and registrations use the configured MCP token', t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'grok-install-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -30,7 +73,15 @@ test('a fresh install builds local paths and registrations use the configured MC
   writeFileSync(customPath, customToken, { mode: 0o600 });
   writeFileSync(join(root, 'config.local.json'), JSON.stringify({ ...config, mcpTokenFile: customPath }));
   execFileSync('python3', [localScript, '--codex-dir', codexDir]);
-  assert.ok(readFileSync(join(codexDir, 'config.toml'), 'utf8').includes(`Bearer ${customToken}`));
+  const settings = join(codexDir, 'config.toml');
+  const directConfig = readFileSync(settings, 'utf8');
+  assert.ok(directConfig.includes(`Bearer ${customToken}`));
+
+  const otherConfig = '[mcp_servers.other]\ncommand = "other-server"\n';
+  writeFileSync(settings, otherConfig + directConfig.trimStart());
+  execFileSync('python3', [localScript, '--detach-direct', '--codex-dir', codexDir]);
+  assert.equal(readFileSync(settings, 'utf8'), otherConfig);
+  assert.deepEqual(readdirSync(join(codexDir, 'skills')), []);
 });
 
 test('the local Codex marketplace bundles the current skill and MCP profiles without the token', t => {

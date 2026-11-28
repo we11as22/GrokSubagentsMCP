@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "grok_dev": {
+      "url": "http://127.0.0.1:18747/grok-dev/v1/mcp",
+      "enabled_tools": ["call_tool"],
+      "http_headers_helper": "sh \"$HOME/.codex/grok-team/mcp-headers\""
+    },
+    "grok_review": {
+      "url": "http://127.0.0.1:18747/grok-review/v1/mcp",
+      "enabled_tools": ["call_tool"],
+      "http_headers_helper": "sh \"$HOME/.codex/grok-team/mcp-headers\""
+    },
+    "grok_advisor": {
+      "url": "http://127.0.0.1:18747/grok-advisor/v1/mcp",
+      "enabled_tools": ["call_tool"],
+      "http_headers_helper": "sh \"$HOME/.codex/grok-team/mcp-headers\""
+    }
+  }
+}

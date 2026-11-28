@@ -11,7 +11,7 @@ Grok Agent SDK запускает HTTP MCP, создаёт SDK-сессии, х�
 | [`agents/grok-advisor/bot/tools/team.ts`](../agents/grok-advisor/bot/tools/team.ts) | SDK подхватывает файл как инструмент `team`. Вызов `teamTool('advisor')` связывает общую реализацию с профилем советника. |
 | [`lib/tool.mjs`](../lib/tool.mjs) | Объявляет `team` через SDK `defineTool`, задаёт описание и проверяет аргументы через Zod. |
 | [`lib/team.mjs`](../lib/team.mjs) и [`lib/sdk-state.mjs`](../lib/sdk-state.mjs) | Маршрутизируют задачи и почту, связывают их с SDK-сессиями и восстанавливают результат из событий SDK. |
-| [`install-codex.py`](../install-codex.py) | Регистрирует MCP в Codex и подключает [skill `grok-team`](../skills/grok-team/SKILL.md). |
+| [`install-codex.py`](../install-codex.py) | Готовит локальный сервис и helper для плагина, поддерживает прямую регистрацию MCP и [skill `grok-team`](../plugins/grok-team/skills/grok-team/SKILL.md). |
 
 ## Сессии и несколько чатов
 
@@ -61,8 +61,12 @@ Grok Agent SDK запускает HTTP MCP, создаёт SDK-сессии, х�
 
 Когда замечания нужно сохранить или передать дальше, попросите Review записать их как SDK-артефакт. Вызов `result` с `includeReview: true` и нулевым смещением читает его для конкретного хода в поле `review`. Обычный ответ доступен как текст.
 
-## Установка через локальный Marketplace
+## Marketplace и прямая регистрация
 
-После подготовки конфигурации и запуска сервиса выполните `python3 install-codex.py --package .state/codex-marketplace`. Добавьте этот каталог как локальный Marketplace и установите `grok-team@grok-team-local`. Сборка содержит skill и три MCP-профиля. Codex получает bearer через локальный helper. Пакет связан с путём этого checkout и с его настроенным портом. Профили пакета и прямые регистрации из README используют одинаковые имена, поэтому для подключения выберите один способ.
+[GitHub Marketplace](../.agents/plugins/marketplace.json) поставляет [плагин](../plugins/grok-team/.codex-plugin/plugin.json) со skill и тремя HTTP MCP-профилями на `127.0.0.1:18747`. Команда `python3 install-codex.py --marketplace` готовит локальную конфигурацию и создаёт приватный helper в `~/.codex/grok-team/`. Codex запускает helper и получает bearer из действующей конфигурации сервиса. Его нужно обновить той же командой, если checkout сервиса переместился.
+
+Для перехода с прежней прямой регистрации выполните `python3 install-codex.py --marketplace` в checkout уже работающего сервиса, добавьте GitHub Marketplace и установите плагин по README. Затем выполните `python3 install-codex.py --detach-direct` в том же checkout и откройте новый чат. Установщик уберёт свой блок конфигурации и свою ссылку на skill.
+
+Для другого порта доступны два варианта. Команда `python3 install-codex.py --enable` проверяет сервис и регистрирует профили напрямую. Команда `python3 install-codex.py --package .state/codex-marketplace` собирает локальный Marketplace `grok-team@grok-team-local`, привязанный к пути checkout и его настроенному порту. Все способы регистрируют одинаковые MCP-имена.
 
 Остановите `npm start` через Ctrl+C. `python3 install-codex.py` без `--enable` выключает прямые регистрации Grok. Для проверки отдельных SDK-профилей используйте `./node_modules/.bin/agent-sdk validate --dir agents/grok-advisor` и аналогично для остальных ролей.

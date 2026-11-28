@@ -1,0 +1,7 @@
+{
+  "name": "grok-subagents",
+  "interface": { "displayName": "Grok Subagents" },
+  "plugins": [
+    { "name": "grok-team", "source": { "source": "local", "path": "./plugins/grok-team" } }
+  ]
+}
